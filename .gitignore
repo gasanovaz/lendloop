@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Next.js
+.next/
+out/
+build/
+next-env.d.ts
+
+# Environment & secrets (NEVER commit real secrets)
+.env
+.env.local
+.env.*.local
+n8n/.env
+
+# Local Docker volumes
+n8n_data/
+
+# Convex local state
+.convex/
+
+# TypeScript build cache
+*.tsbuildinfo
+
+# OS & logs
+.DS_Store
+*.log
+npm-debug.log*
+coverage/

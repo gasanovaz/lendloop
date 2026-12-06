@@ -1,0 +1,326 @@
+{
+  "name": "LendLoop - 02 Overdue Loan Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "node-daily-cron",
+      "name": "Daily 09:00 UTC Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function getCfg(key) {\n  try {\n    if (typeof $vars !== \"undefined\" && $vars && $vars[key] !== undefined && String($vars[key]).trim() !== \"\") {\n      return String($vars[key]).trim();\n    }\n  } catch {}\n  try {\n    if (typeof $env !== \"undefined\" && $env && $env[key] !== undefined && String($env[key]).trim() !== \"\") {\n      return String($env[key]).trim();\n    }\n  } catch {}\n  return \"\";\n}\nasync function hmacSha256Hex(secret, message) {\n  try {\n    const c = require(\"crypto\");\n    return c.createHmac(\"sha256\", secret).update(message, \"utf8\").digest(\"hex\");\n  } catch {}\n  if (globalThis.crypto && globalThis.crypto.subtle) {\n    const enc = new TextEncoder();\n    const key = await globalThis.crypto.subtle.importKey(\n      \"raw\",\n      enc.encode(secret),\n      { name: \"HMAC\", hash: \"SHA-256\" },\n      false,\n      [\"sign\"]\n    );\n    const sig = await globalThis.crypto.subtle.sign(\"HMAC\", key, enc.encode(message));\n    return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, \"0\")).join(\"\");\n  }\n  throw new Error(\"Neither Node crypto nor Web Crypto subtle is enabled in this n8n runtime.\");\n}\nfunction safeEqual(a, b) {\n  try {\n    const c = require(\"crypto\");\n    const l = Buffer.from(a, \"utf8\");\n    const r = Buffer.from(b, \"utf8\");\n    return l.length === r.length && l.length > 0 && c.timingSafeEqual(l, r);\n  } catch {}\n  const enc = new TextEncoder();\n  const l = enc.encode(a);\n  const r = enc.encode(b);\n  if (l.length !== r.length || l.length === 0) return false;\n  let diff = 0;\n  for (let i = 0; i < l.length; i++) diff |= l[i] ^ r[i];\n  return diff === 0;\n}\n\nconst secret = getCfg(\"CONVEX_N8N_SHARED_SECRET\");\nconst base = getCfg(\"CONVEX_SITE_URL\").replace(/\\/$/, \"\");\nif (secret.length < 16 || !base) {\n  throw new Error(\"CONVEX_SITE_URL and CONVEX_N8N_SHARED_SECRET must be set in n8n Variables ($vars) or env ($env).\");\n}\n\nconst asOf = new Date().toISOString().slice(0, 10);\nconst path = `/api/n8n/overdue-loans?asOf=${asOf}`;\nconst ts = String(Math.floor(Date.now() / 1000));\nconst sig = \"sha256=\" + (await hmacSha256Hex(secret, `${ts}.GET.${path}.`));\n\nreturn [{ json: { url: `${base}${path}`, ts, sig, asOf } }];"
+      },
+      "id": "node-sign-get",
+      "name": "Sign Overdue Loans GET Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.ts }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.sig }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "node-fetch-overdue",
+      "name": "Fetch Overdue Loans from Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "function getCfg(key) {\n  try {\n    if (typeof $vars !== \"undefined\" && $vars && $vars[key] !== undefined && String($vars[key]).trim() !== \"\") {\n      return String($vars[key]).trim();\n    }\n  } catch {}\n  try {\n    if (typeof $env !== \"undefined\" && $env && $env[key] !== undefined && String($env[key]).trim() !== \"\") {\n      return String($env[key]).trim();\n    }\n  } catch {}\n  return \"\";\n}\nasync function hmacSha256Hex(secret, message) {\n  try {\n    const c = require(\"crypto\");\n    return c.createHmac(\"sha256\", secret).update(message, \"utf8\").digest(\"hex\");\n  } catch {}\n  if (globalThis.crypto && globalThis.crypto.subtle) {\n    const enc = new TextEncoder();\n    const key = await globalThis.crypto.subtle.importKey(\n      \"raw\",\n      enc.encode(secret),\n      { name: \"HMAC\", hash: \"SHA-256\" },\n      false,\n      [\"sign\"]\n    );\n    const sig = await globalThis.crypto.subtle.sign(\"HMAC\", key, enc.encode(message));\n    return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, \"0\")).join(\"\");\n  }\n  throw new Error(\"Neither Node crypto nor Web Crypto subtle is enabled in this n8n runtime.\");\n}\nfunction safeEqual(a, b) {\n  try {\n    const c = require(\"crypto\");\n    const l = Buffer.from(a, \"utf8\");\n    const r = Buffer.from(b, \"utf8\");\n    return l.length === r.length && l.length > 0 && c.timingSafeEqual(l, r);\n  } catch {}\n  const enc = new TextEncoder();\n  const l = enc.encode(a);\n  const r = enc.encode(b);\n  if (l.length !== r.length || l.length === 0) return false;\n  let diff = 0;\n  for (let i = 0; i < l.length; i++) diff |= l[i] ^ r[i];\n  return diff === 0;\n}\n\nconst res = $input.first().json;\nconst loans = Array.isArray(res.loans) ? res.loans : [];\nif (loans.length === 0) {\n  console.log(JSON.stringify({ level: \"info\", workflow: \"02-overdue-loan-reminders\", message: \"No overdue loans due for reminder today.\", asOf: res.asOfDate }));\n  return [];\n}\nconst notifyUrl = getCfg(\"NOTIFY_WEBHOOK_URL\");\nconst hasExternal = Boolean(notifyUrl);\nreturn loans.map((loan) => ({\n  json: {\n    loanId: String(loan.loanId),\n    idempotencyKey: String(loan.idempotencyKey),\n    toolName: String(loan.toolName),\n    dueDate: String(loan.dueDate),\n    daysOverdue: Number(loan.daysOverdue || 1),\n    borrowerName: String(loan.borrowerName || \"Neighbor\"),\n    borrowerEmail: String(loan.borrowerEmail || \"\"),\n    ownerDisplayName: String(loan.ownerDisplayName || \"Neighbor\"),\n    reminderText: `[LendLoop Reminder] Hi ${loan.borrowerName}, \"${loan.toolName}\" (lent by ${loan.ownerDisplayName}) was due on ${loan.dueDate} (${loan.daysOverdue}d overdue). Please coordinate return!`,\n    notifyUrl,\n    hasExternal,\n    channel: hasExternal ? \"webhook\" : \"n8n_mock_log\",\n    executionId: String($execution.id || \"\")\n  }\n}));"
+      },
+      "id": "node-expand-loans",
+      "name": "Fan Out Overdue Loans",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        970,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-node-if-external",
+              "leftValue": "={{ $json.hasExternal }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {
+          "looseTypeValidation": true
+        }
+      },
+      "id": "node-if-external",
+      "name": "External Sink Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.notifyUrl }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.reminderText, loanId: $json.loanId, dueDate: $json.dueDate, daysOverdue: $json.daysOverdue, idempotencyKey: $json.idempotencyKey }) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "node-send-reminder-ext",
+      "name": "Send Overdue Reminder Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1480,
+        210
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const d = item.json;\n  const [local, domain] = (d.borrowerEmail || '').split('@');\n  const redacted = local && domain ? `${local[0]}***@${domain}` : 'redacted';\n  console.log(JSON.stringify({\n    level: 'info',\n    service: 'lendloop-n8n',\n    workflow: '02-overdue-loan-reminders',\n    idempotencyKey: d.idempotencyKey,\n    recipient: redacted,\n    daysOverdue: d.daysOverdue,\n    message: d.reminderText,\n    sentAt: new Date().toISOString()\n  }));\n  out.push({ json: d });\n}\nreturn out;"
+      },
+      "id": "node-mock-reminder",
+      "name": "Log Mock Overdue Reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1480,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function getCfg(key) {\n  try {\n    if (typeof $vars !== \"undefined\" && $vars && $vars[key] !== undefined && String($vars[key]).trim() !== \"\") {\n      return String($vars[key]).trim();\n    }\n  } catch {}\n  try {\n    if (typeof $env !== \"undefined\" && $env && $env[key] !== undefined && String($env[key]).trim() !== \"\") {\n      return String($env[key]).trim();\n    }\n  } catch {}\n  return \"\";\n}\nasync function hmacSha256Hex(secret, message) {\n  try {\n    const c = require(\"crypto\");\n    return c.createHmac(\"sha256\", secret).update(message, \"utf8\").digest(\"hex\");\n  } catch {}\n  if (globalThis.crypto && globalThis.crypto.subtle) {\n    const enc = new TextEncoder();\n    const key = await globalThis.crypto.subtle.importKey(\n      \"raw\",\n      enc.encode(secret),\n      { name: \"HMAC\", hash: \"SHA-256\" },\n      false,\n      [\"sign\"]\n    );\n    const sig = await globalThis.crypto.subtle.sign(\"HMAC\", key, enc.encode(message));\n    return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, \"0\")).join(\"\");\n  }\n  throw new Error(\"Neither Node crypto nor Web Crypto subtle is enabled in this n8n runtime.\");\n}\nfunction safeEqual(a, b) {\n  try {\n    const c = require(\"crypto\");\n    const l = Buffer.from(a, \"utf8\");\n    const r = Buffer.from(b, \"utf8\");\n    return l.length === r.length && l.length > 0 && c.timingSafeEqual(l, r);\n  } catch {}\n  const enc = new TextEncoder();\n  const l = enc.encode(a);\n  const r = enc.encode(b);\n  if (l.length !== r.length || l.length === 0) return false;\n  let diff = 0;\n  for (let i = 0; i < l.length; i++) diff |= l[i] ^ r[i];\n  return diff === 0;\n}\n\nconst secret = getCfg(\"CONVEX_N8N_SHARED_SECRET\");\nconst base = getCfg(\"CONVEX_SITE_URL\").replace(/\\/$/, \"\");\nconst path = \"/api/n8n/reminder-status\";\n\nconst delivered = $input.all();\nconst sourceItems = $(\"Fan Out Overdue Loans\").all();\nconst signed = [];\nfor (let idx = 0; idx < delivered.length; idx++) {\n  const d = (delivered[idx].json && delivered[idx].json.idempotencyKey) ? delivered[idx].json : (sourceItems[idx]?.json || null);\n  if (!d || !d.idempotencyKey) continue;\n  const body = JSON.stringify({\n    idempotencyKey: d.idempotencyKey,\n    loanId: d.loanId,\n    eventType: \"overdue_reminder\",\n    status: \"sent\",\n    channel: d.channel,\n    summary: `Overdue reminder sent (${d.daysOverdue}d past ${d.dueDate})`,\n    workflowName: \"02-overdue-loan-reminders\",\n    executionId: d.executionId,\n    recipientEmailHint: d.borrowerEmail\n  });\n  const ts = String(Math.floor(Date.now() / 1000));\n  const sig = \"sha256=\" + (await hmacSha256Hex(secret, `${ts}.POST.${path}.${body}`));\n  signed.push({\n    json: {\n      url: `${base}${path}`,\n      ts,\n      sig,\n      idempotencyKey: d.idempotencyKey,\n      rawBody: body\n    }\n  });\n}\nreturn signed;"
+      },
+      "id": "node-sign-status",
+      "name": "Sign Idempotent Status Write-Back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1740,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.ts }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.sig }}"
+            },
+            {
+              "name": "x-idempotency-key",
+              "value": "={{ $json.idempotencyKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "node-write-status",
+      "name": "Record Reminder Status in Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1990,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Daily 09:00 UTC Schedule": {
+      "main": [
+        [
+          {
+            "node": "Sign Overdue Loans GET Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Overdue Loans GET Request": {
+      "main": [
+        [
+          {
+            "node": "Fetch Overdue Loans from Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Overdue Loans from Convex": {
+      "main": [
+        [
+          {
+            "node": "Fan Out Overdue Loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fan Out Overdue Loans": {
+      "main": [
+        [
+          {
+            "node": "External Sink Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "External Sink Configured?": {
+      "main": [
+        [
+          {
+            "node": "Send Overdue Reminder Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Mock Overdue Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Overdue Reminder Webhook": {
+      "main": [
+        [
+          {
+            "node": "Sign Idempotent Status Write-Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Mock Overdue Reminder": {
+      "main": [
+        [
+          {
+            "node": "Sign Idempotent Status Write-Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Idempotent Status Write-Back": {
+      "main": [
+        [
+          {
+            "node": "Record Reminder Status in Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "LendLoop - 03 Automation Error Handler"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": [
+    {
+      "name": "lendloop"
+    }
+  ]
+}

@@ -1,0 +1,234 @@
+{
+  "name": "LendLoop - 03 Automation Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "node-error-trigger",
+      "name": "On Any Workflow Failure",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function getCfg(key) {\n  try {\n    if (typeof $vars !== \"undefined\" && $vars && $vars[key] !== undefined && String($vars[key]).trim() !== \"\") {\n      return String($vars[key]).trim();\n    }\n  } catch {}\n  try {\n    if (typeof $env !== \"undefined\" && $env && $env[key] !== undefined && String($env[key]).trim() !== \"\") {\n      return String($env[key]).trim();\n    }\n  } catch {}\n  return \"\";\n}\nasync function hmacSha256Hex(secret, message) {\n  try {\n    const c = require(\"crypto\");\n    return c.createHmac(\"sha256\", secret).update(message, \"utf8\").digest(\"hex\");\n  } catch {}\n  if (globalThis.crypto && globalThis.crypto.subtle) {\n    const enc = new TextEncoder();\n    const key = await globalThis.crypto.subtle.importKey(\n      \"raw\",\n      enc.encode(secret),\n      { name: \"HMAC\", hash: \"SHA-256\" },\n      false,\n      [\"sign\"]\n    );\n    const sig = await globalThis.crypto.subtle.sign(\"HMAC\", key, enc.encode(message));\n    return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, \"0\")).join(\"\");\n  }\n  throw new Error(\"Neither Node crypto nor Web Crypto subtle is enabled in this n8n runtime.\");\n}\nfunction safeEqual(a, b) {\n  try {\n    const c = require(\"crypto\");\n    const l = Buffer.from(a, \"utf8\");\n    const r = Buffer.from(b, \"utf8\");\n    return l.length === r.length && l.length > 0 && c.timingSafeEqual(l, r);\n  } catch {}\n  const enc = new TextEncoder();\n  const l = enc.encode(a);\n  const r = enc.encode(b);\n  if (l.length !== r.length || l.length === 0) return false;\n  let diff = 0;\n  for (let i = 0; i < l.length; i++) diff |= l[i] ^ r[i];\n  return diff === 0;\n}\n\nconst payload = $input.first().json;\nconst wfName = payload.workflow?.name || \"unknown-workflow\";\nconst execId = String(payload.execution?.id || Date.now());\nconst lastNode = payload.execution?.lastNodeExecuted || \"unknown-node\";\nconst rawErr = payload.execution?.error?.message || \"Unhandled n8n error\";\nconst safeErr = String(rawErr).replace(/(sha256=[0-9a-f]{16,}|Bearer\\s+[A-Za-z0-9._-]+)/gi, \"[REDACTED]\").slice(0, 280);\n\nconsole.error(JSON.stringify({\n  level: \"error\",\n  service: \"lendloop-n8n\",\n  workflow: wfName,\n  executionId: execId,\n  failedNode: lastNode,\n  error: safeErr,\n  occurredAt: new Date().toISOString()\n}));\n\nconst base = getCfg(\"CONVEX_SITE_URL\").replace(/\\/$/, \"\");\nconst secret = getCfg(\"CONVEX_N8N_SHARED_SECRET\");\nconst alertUrl = getCfg(\"ERROR_ALERT_WEBHOOK_URL\");\nconst path = \"/api/n8n/reminder-status\";\nconst idempotencyKey = `error:${execId}:${lastNode}`;\nconst body = JSON.stringify({\n  idempotencyKey,\n  eventType: \"workflow_error\",\n  status: \"failed\",\n  channel: \"n8n_error_handler\",\n  summary: `${wfName} failed at ${lastNode}`,\n  workflowName: wfName,\n  executionId: execId,\n  errorMessage: safeErr\n});\nconst ts = String(Math.floor(Date.now() / 1000));\nconst sig = secret.length >= 16\n  ? \"sha256=\" + (await hmacSha256Hex(secret, `${ts}.POST.${path}.${body}`))\n  : \"\";\n\nreturn [{\n  json: {\n    canReportToConvex: Boolean(base && sig),\n    alertUrl,\n    hasAlertWebhook: Boolean(alertUrl),\n    convexUrl: `${base}${path}`,\n    ts,\n    sig,\n    idempotencyKey,\n    rawBody: body,\n    alertText: `[LendLoop ALERT] n8n workflow \"${wfName}\" failed at \"${lastNode}\" (exec ${execId}): ${safeErr}`\n  }\n}];"
+      },
+      "id": "node-sanitize-error",
+      "name": "Log & Sanitize Error Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-node-if-convex",
+              "leftValue": "={{ $json.canReportToConvex }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {
+          "looseTypeValidation": true
+        }
+      },
+      "id": "node-if-convex",
+      "name": "Report to Convex Audit Log?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        760,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.convexUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.ts }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.sig }}"
+            },
+            {
+              "name": "x-idempotency-key",
+              "value": "={{ $json.idempotencyKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "node-post-error-convex",
+      "name": "Record Failure in Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1030,
+        180
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-node-if-alert",
+              "leftValue": "={{ $json.hasAlertWebhook }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {
+          "looseTypeValidation": true
+        }
+      },
+      "id": "node-if-alert",
+      "name": "Alert Webhook Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        760,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.alertUrl }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.alertText }) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "node-send-alert",
+      "name": "Send On-Call Alert Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1030,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "On Any Workflow Failure": {
+      "main": [
+        [
+          {
+            "node": "Log & Sanitize Error Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log & Sanitize Error Report": {
+      "main": [
+        [
+          {
+            "node": "Report to Convex Audit Log?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Alert Webhook Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report to Convex Audit Log?": {
+      "main": [
+        [
+          {
+            "node": "Record Failure in Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Webhook Configured?": {
+      "main": [
+        [
+          {
+            "node": "Send On-Call Alert Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": [
+    {
+      "name": "lendloop"
+    },
+    {
+      "name": "error-handling"
+    }
+  ]
+}

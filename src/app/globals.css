@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+:root {
+  --ll-bg: #f6f4ef;
+  --ll-surface: #ffffff;
+  --ll-surface-muted: #efece4;
+  --ll-border: #e2ddd2;
+  --ll-border-strong: #cfc8b8;
+  --ll-ink: #181a18;
+  --ll-ink-muted: #5a5e58;
+  --ll-pine: #1e4d3b;
+  --ll-pine-hover: #15392b;
+  --ll-pine-soft: #e8f1ec;
+  --ll-amber: #9a5813;
+  --ll-amber-soft: #fbf0e1;
+  --ll-crimson: #9e2a2b;
+  --ll-crimson-soft: #fbeaea;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--ll-bg);
+    color: var(--ll-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.font-mono-num {
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,434 @@
+{
+  "name": "LendLoop - 01 Loan Request Notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-loan-event",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "node-webhook-in",
+      "name": "Loan Event Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "lendloop-loan-event"
+    },
+    {
+      "parameters": {
+        "jsCode": "function getCfg(key) {\n  try {\n    if (typeof $vars !== \"undefined\" && $vars && $vars[key] !== undefined && String($vars[key]).trim() !== \"\") {\n      return String($vars[key]).trim();\n    }\n  } catch {}\n  try {\n    if (typeof $env !== \"undefined\" && $env && $env[key] !== undefined && String($env[key]).trim() !== \"\") {\n      return String($env[key]).trim();\n    }\n  } catch {}\n  return \"\";\n}\nasync function hmacSha256Hex(secret, message) {\n  try {\n    const c = require(\"crypto\");\n    return c.createHmac(\"sha256\", secret).update(message, \"utf8\").digest(\"hex\");\n  } catch {}\n  if (globalThis.crypto && globalThis.crypto.subtle) {\n    const enc = new TextEncoder();\n    const key = await globalThis.crypto.subtle.importKey(\n      \"raw\",\n      enc.encode(secret),\n      { name: \"HMAC\", hash: \"SHA-256\" },\n      false,\n      [\"sign\"]\n    );\n    const sig = await globalThis.crypto.subtle.sign(\"HMAC\", key, enc.encode(message));\n    return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, \"0\")).join(\"\");\n  }\n  throw new Error(\"Neither Node crypto nor Web Crypto subtle is enabled in this n8n runtime.\");\n}\nfunction safeEqual(a, b) {\n  try {\n    const c = require(\"crypto\");\n    const l = Buffer.from(a, \"utf8\");\n    const r = Buffer.from(b, \"utf8\");\n    return l.length === r.length && l.length > 0 && c.timingSafeEqual(l, r);\n  } catch {}\n  const enc = new TextEncoder();\n  const l = enc.encode(a);\n  const r = enc.encode(b);\n  if (l.length !== r.length || l.length === 0) return false;\n  let diff = 0;\n  for (let i = 0; i < l.length; i++) diff |= l[i] ^ r[i];\n  return diff === 0;\n}\n\nconst secret = getCfg(\"N8N_WEBHOOK_SECRET\");\nif (secret.length < 16) {\n  return [{ json: { authorized: false, statusCode: 503, error: \"N8N_WEBHOOK_SECRET is not configured.\" } }];\n}\n\nconst item = $input.first();\nconst headers = {};\nfor (const [k, v] of Object.entries(item.json.headers || {})) {\n  headers[k.toLowerCase()] = String(v || \"\").trim();\n}\n\nconst sig = (headers[\"x-lendloop-signature\"] || \"\").toLowerCase();\nconst ts = headers[\"x-lendloop-timestamp\"] || \"\";\nif (!sig || !/^sha256=[0-9a-f]{64}$/.test(sig) || !/^\\d{9,12}$/.test(ts)) {\n  return [{ json: { authorized: false, statusCode: 401, error: \"Missing or malformed signature headers.\" } }];\n}\n\nconst nowSec = Math.floor(Date.now() / 1000);\nif (Math.abs(nowSec - Number(ts)) > 300) {\n  return [{ json: { authorized: false, statusCode: 401, error: \"Webhook timestamp outside 5-minute replay window.\" } }];\n}\n\nconst bodyObj = item.json.body || {};\nlet rawBody = \"\";\nif (item.binary?.data) {\n  try {\n    const buf = await this.helpers.getBinaryDataBuffer(0, \"data\");\n    rawBody = buf.toString(\"utf8\");\n  } catch {\n    if (typeof item.binary.data.data === \"string\" && item.binary.data.data !== \"filesystem-v2\") {\n      rawBody = Buffer.from(item.binary.data.data, \"base64\").toString(\"utf8\");\n    } else {\n      rawBody = typeof bodyObj === \"string\" ? bodyObj : JSON.stringify(bodyObj);\n    }\n  }\n} else if (typeof item.json.rawBody === \"string\") {\n  rawBody = item.json.rawBody;\n} else if (typeof bodyObj === \"string\") {\n  rawBody = bodyObj;\n} else {\n  rawBody = JSON.stringify(bodyObj);\n}\n\nconst mPath = String(item.json.webhookUrl || \"\").match(/^https?:\\/\\/[^/]+(\\/[^?#]*)/i);\nconst path = (mPath && mPath[1] ? mPath[1] : \"/webhook/lendloop-loan-event\").replace(/\\/+$/, \"\") || \"/\";\n\nconst canonical = `${ts}.POST.${path}.${rawBody}`;\nconst expected = \"sha256=\" + (await hmacSha256Hex(secret, canonical));\n\nif (!safeEqual(expected, sig)) {\n  return [{ json: { authorized: false, statusCode: 401, error: \"Invalid HMAC signature.\" } }];\n}\n\nconst payload = typeof bodyObj === \"string\" ? JSON.parse(bodyObj) : bodyObj;\nconst notifyUrl = getCfg(\"NOTIFY_WEBHOOK_URL\");\n// Data minimization: pass forward ONLY the fields needed for notification delivery\nreturn [{\n  json: {\n    authorized: true,\n    idempotencyKey: String(headers[\"x-idempotency-key\"] || payload.idempotencyKey || \"\"),\n    loanId: String(payload.loanId || \"\"),\n    eventType: String(payload.eventType || \"request_created\"),\n    status: String(payload.status || \"\"),\n    toolName: String(payload.toolName || \"Tool\"),\n    startDate: String(payload.startDate || \"\"),\n    endDate: String(payload.endDate || \"\"),\n    recipientRole: String(payload.recipientRole || \"owner\"),\n    recipientName: String(payload.recipientName || \"Neighbor\"),\n    recipientEmail: String(payload.recipientEmail || \"\"),\n    counterpartName: String(payload.counterpartName || \"Neighbor\"),\n    occurredAt: String(payload.occurredAt || new Date().toISOString()),\n    notifyUrl,\n    hasNotifyWebhook: Boolean(notifyUrl),\n    executionId: String($execution.id || \"\")\n  }\n}];"
+      },
+      "id": "node-verify-hmac",
+      "name": "Verify HMAC-SHA256 & Minimize Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-node-if-auth",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {
+          "looseTypeValidation": true
+        }
+      },
+      "id": "node-if-auth",
+      "name": "Signature Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        710,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error }) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 401 }}"
+        }
+      },
+      "id": "node-respond-unauth",
+      "name": "Reject Unsigned Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst titles = {\n  request_created: `New borrow request for \"${d.toolName}\"`,\n  request_approved: `Request approved for \"${d.toolName}\"`,\n  request_declined: `Request declined for \"${d.toolName}\"`,\n  loan_returned: `Return confirmed for \"${d.toolName}\"`,\n  request_cancelled: `Request cancelled for \"${d.toolName}\"`\n};\nconst subject = titles[d.eventType] || `Loan update for \"${d.toolName}\"`;\nconst text = `[LendLoop] Hi ${d.recipientName} — ${subject} (${d.startDate} to ${d.endDate}, with ${d.counterpartName}).`;\n\nreturn [{\n  json: {\n    ...d,\n    notificationSubject: subject,\n    notificationText: text,\n    channel: d.hasNotifyWebhook ? 'webhook' : 'n8n_mock_log'\n  }\n}];"
+      },
+      "id": "node-compose-msg",
+      "name": "Compose Minimal Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-node-if-sink",
+              "leftValue": "={{ $json.hasNotifyWebhook }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {
+          "looseTypeValidation": true
+        }
+      },
+      "id": "node-if-sink",
+      "name": "External Webhook Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.notifyUrl }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.notificationText, eventType: $json.eventType, toolName: $json.toolName, dates: `${$json.startDate}..${$json.endDate}`, idempotencyKey: $json.idempotencyKey }) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "node-send-external",
+      "name": "Deliver via External Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1460,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst [local, domain] = (d.recipientEmail || '').split('@');\nconst redacted = local && domain ? `${local[0]}***@${domain}` : 'redacted';\nconsole.log(JSON.stringify({\n  level: 'info',\n  service: 'lendloop-n8n',\n  workflow: '01-loan-request-notification',\n  idempotencyKey: d.idempotencyKey,\n  eventType: d.eventType,\n  recipient: redacted,\n  message: d.notificationText,\n  loggedAt: new Date().toISOString()\n}));\nreturn [{ json: { delivered: true, channel: 'n8n_mock_log' } }];"
+      },
+      "id": "node-mock-log",
+      "name": "Structured Mock Notification Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        290
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function getCfg(key) {\n  try {\n    if (typeof $vars !== \"undefined\" && $vars && $vars[key] !== undefined && String($vars[key]).trim() !== \"\") {\n      return String($vars[key]).trim();\n    }\n  } catch {}\n  try {\n    if (typeof $env !== \"undefined\" && $env && $env[key] !== undefined && String($env[key]).trim() !== \"\") {\n      return String($env[key]).trim();\n    }\n  } catch {}\n  return \"\";\n}\nasync function hmacSha256Hex(secret, message) {\n  try {\n    const c = require(\"crypto\");\n    return c.createHmac(\"sha256\", secret).update(message, \"utf8\").digest(\"hex\");\n  } catch {}\n  if (globalThis.crypto && globalThis.crypto.subtle) {\n    const enc = new TextEncoder();\n    const key = await globalThis.crypto.subtle.importKey(\n      \"raw\",\n      enc.encode(secret),\n      { name: \"HMAC\", hash: \"SHA-256\" },\n      false,\n      [\"sign\"]\n    );\n    const sig = await globalThis.crypto.subtle.sign(\"HMAC\", key, enc.encode(message));\n    return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, \"0\")).join(\"\");\n  }\n  throw new Error(\"Neither Node crypto nor Web Crypto subtle is enabled in this n8n runtime.\");\n}\nfunction safeEqual(a, b) {\n  try {\n    const c = require(\"crypto\");\n    const l = Buffer.from(a, \"utf8\");\n    const r = Buffer.from(b, \"utf8\");\n    return l.length === r.length && l.length > 0 && c.timingSafeEqual(l, r);\n  } catch {}\n  const enc = new TextEncoder();\n  const l = enc.encode(a);\n  const r = enc.encode(b);\n  if (l.length !== r.length || l.length === 0) return false;\n  let diff = 0;\n  for (let i = 0; i < l.length; i++) diff |= l[i] ^ r[i];\n  return diff === 0;\n}\n\nconst src = $(\"Compose Minimal Notification\").first().json;\nconst secret = getCfg(\"CONVEX_N8N_SHARED_SECRET\");\nconst base = getCfg(\"CONVEX_SITE_URL\").replace(/\\/$/, \"\");\n\nif (secret.length < 16 || !base) {\n  return [{ json: { skipWriteback: true, executionId: src.executionId } }];\n}\n\nconst path = \"/api/n8n/reminder-status\";\nconst body = JSON.stringify({\n  idempotencyKey: src.idempotencyKey,\n  loanId: src.loanId,\n  eventType: src.eventType,\n  status: \"sent\",\n  channel: src.channel,\n  summary: `${src.notificationSubject} delivered`,\n  workflowName: \"01-loan-request-notification\",\n  executionId: src.executionId,\n  recipientEmailHint: src.recipientEmail\n});\nconst ts = String(Math.floor(Date.now() / 1000));\nconst sig = \"sha256=\" + (await hmacSha256Hex(secret, `${ts}.POST.${path}.${body}`));\n\nreturn [{\n  json: {\n    skipWriteback: false,\n    url: `${base}${path}`,\n    ts,\n    sig,\n    idempotencyKey: src.idempotencyKey,\n    rawBody: body,\n    executionId: src.executionId\n  }\n}];"
+      },
+      "id": "node-sign-writeback",
+      "name": "Sign Convex Write-Back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1720,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.ts }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.sig }}"
+            },
+            {
+              "name": "x-idempotency-key",
+              "value": "={{ $json.idempotencyKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "node-post-writeback",
+      "name": "Write Status Back to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1960,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, executionId: $execution.id }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-respond-ok",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-node-if-writeback",
+              "leftValue": "={{ !$json.skipWriteback }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {
+          "looseTypeValidation": true
+        }
+      },
+      "id": "node-if-writeback",
+      "name": "Convex Write-Back Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1840,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Loan Event Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC-SHA256 & Minimize Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC-SHA256 & Minimize Fields": {
+      "main": [
+        [
+          {
+            "node": "Signature Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature Valid?": {
+      "main": [
+        [
+          {
+            "node": "Compose Minimal Notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Unsigned Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Minimal Notification": {
+      "main": [
+        [
+          {
+            "node": "External Webhook Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "External Webhook Configured?": {
+      "main": [
+        [
+          {
+            "node": "Deliver via External Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Structured Mock Notification Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deliver via External Webhook": {
+      "main": [
+        [
+          {
+            "node": "Sign Convex Write-Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Mock Notification Log": {
+      "main": [
+        [
+          {
+            "node": "Sign Convex Write-Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Convex Write-Back": {
+      "main": [
+        [
+          {
+            "node": "Convex Write-Back Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Status Back to Convex": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convex Write-Back Configured?": {
+      "main": [
+        [
+          {
+            "node": "Write Status Back to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "LendLoop - 03 Automation Error Handler"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": [
+    {
+      "name": "lendloop"
+    }
+  ]
+}
