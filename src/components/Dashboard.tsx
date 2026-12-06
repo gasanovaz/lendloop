@@ -12,12 +12,13 @@ import {
   Layers,
   PackageCheck,
   Plus,
+  Search,
   Send,
   Shield,
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
@@ -41,6 +42,7 @@ import {
   type AutomationEventSummary,
 } from "./AutomationTimeline";
 import { BorrowModal } from "./BorrowModal";
+import { ConfirmDeleteModal } from "./ConfirmDeleteModal";
 import { Logo } from "./Logo";
 import { ToolFormModal, type ToolFormValues } from "./ToolFormModal";
 
@@ -105,6 +107,7 @@ export function Dashboard() {
   const [selectedCategory, setSelectedCategory] = useState<ToolCategory | "all">(
     "all"
   );
+  const [searchQuery, setSearchQuery] = useState("");
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -116,6 +119,13 @@ export function Dashboard() {
     _id: Id<"tools">;
     name: string;
     ownerDisplayName: string;
+  } | null>(null);
+  const [deletingTool, setDeletingTool] = useState<{
+    _id: Id<"tools">;
+    name: string;
+    isAdminAction: boolean;
+    isLoaned: boolean;
+    okMessage: string;
   } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -187,6 +197,18 @@ export function Dashboard() {
   const activeOutgoingCount = (myRequests ?? []).filter(
     (l) => l.status === "requested" || l.status === "approved"
   ).length;
+
+  const filteredCatalog = useMemo(() => {
+    if (!catalog) return undefined;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return catalog;
+    return catalog.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q) ||
+        t.ownerDisplayName.toLowerCase().includes(q)
+    );
+  }, [catalog, searchQuery]);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -330,35 +352,60 @@ export function Dashboard() {
             {/* VIEW 1: ALL TOOLS */}
             {tab === "browse" && (
               <section className="mt-6">
-                <div className="mb-5 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory("all")}
-                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                      selectedCategory === "all"
-                        ? "bg-[var(--ll-ink)] text-white"
-                        : "border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[var(--ll-ink-muted)] hover:border-[var(--ll-border-strong)]"
-                    }`}
-                  >
-                    All categories
-                  </button>
-                  {TOOL_CATEGORIES.map((cat) => (
+                <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
-                      key={cat}
                       type="button"
-                      onClick={() => setSelectedCategory(cat)}
+                      onClick={() => setSelectedCategory("all")}
                       className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                        selectedCategory === cat
+                        selectedCategory === "all"
                           ? "bg-[var(--ll-ink)] text-white"
                           : "border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[var(--ll-ink-muted)] hover:border-[var(--ll-border-strong)]"
                       }`}
                     >
-                      {CATEGORY_LABELS[cat]}
+                      All categories
                     </button>
-                  ))}
+                    {TOOL_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat)}
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                          selectedCategory === cat
+                            ? "bg-[var(--ll-ink)] text-white"
+                            : "border border-[var(--ll-border)] bg-[var(--ll-surface)] text-[var(--ll-ink-muted)] hover:border-[var(--ll-border-strong)]"
+                        }`}
+                      >
+                        {CATEGORY_LABELS[cat]}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative w-full shrink-0 sm:w-60">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ll-ink-muted)]" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search tools..."
+                      aria-label="Search tools"
+                      maxLength={80}
+                      className="w-full rounded-xl border border-[var(--ll-border)] bg-[var(--ll-surface)] py-1.5 pl-8 pr-8 text-xs text-[var(--ll-ink)] placeholder:text-[var(--ll-ink-muted)] focus:border-[var(--ll-pine)] focus:outline-none"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label="Clear search"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--ll-ink-muted)] hover:text-[var(--ll-ink)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {catalog === undefined ? (
+                {filteredCatalog === undefined ? (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {Array.from({ length: 6 }).map((_, i) => (
                       <div
@@ -367,18 +414,34 @@ export function Dashboard() {
                       />
                     ))}
                   </div>
-                ) : catalog.length === 0 ? (
+                ) : filteredCatalog.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-[var(--ll-border-strong)] bg-[var(--ll-surface)] p-10 text-center">
                     <p className="text-sm font-medium text-[var(--ll-ink)]">
-                      No tools match this category
+                      {searchQuery.trim()
+                        ? `No tools match "${searchQuery.trim()}"`
+                        : "No tools match this category"}
                     </p>
                     <p className="mt-1 text-xs text-[var(--ll-ink-muted)]">
-                      Switch filters or list one of your own tools.
+                      {searchQuery.trim()
+                        ? "Try a different keyword or clear the search filter."
+                        : "Switch filters or list one of your own tools."}
                     </p>
+                    {(searchQuery.trim() || selectedCategory !== "all") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setSelectedCategory("all");
+                        }}
+                        className="mt-3 rounded-xl border border-[var(--ll-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--ll-ink)] hover:bg-[var(--ll-surface-muted)]"
+                      >
+                        Reset filters
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {catalog.map((tool) => (
+                    {filteredCatalog.map((tool) => (
                       <article
                         key={tool._id}
                         className="flex flex-col justify-between rounded-2xl border border-[var(--ll-border)] bg-[var(--ll-surface)] p-5"
@@ -471,26 +534,32 @@ export function Dashboard() {
                             {tool.canDelete && (isAdmin || tool.isOwnTool) && (
                               <button
                                 type="button"
-                                disabled={busyId === tool._id}
-                                title={
-                                  isAdmin && !tool.isOwnTool
-                                    ? "Remove listing (Admin)"
-                                    : "Delete listing"
+                                disabled={
+                                  busyId === tool._id ||
+                                  (tool.status === "loaned" && !isAdmin)
                                 }
-                                onClick={() => {
-                                  const ok = window.confirm(
-                                    `Remove "${tool.name}" from LendLoop?`
-                                  );
-                                  if (!ok) return;
-                                  void runAction(
-                                    tool._id,
-                                    async () => {
-                                      await removeTool({ toolId: tool._id });
-                                    },
-                                    `Removed "${tool.name}".`
-                                  );
-                                }}
-                                className="rounded-xl border border-[var(--ll-border)] p-2 text-[var(--ll-ink-muted)] transition hover:border-[var(--ll-crimson)]/40 hover:bg-[var(--ll-crimson-soft)] hover:text-[var(--ll-crimson)]"
+                                aria-label={
+                                  isAdmin && !tool.isOwnTool
+                                    ? `Remove ${tool.name} (Admin)`
+                                    : `Delete ${tool.name}`
+                                }
+                                title={
+                                  tool.status === "loaned" && !isAdmin
+                                    ? "Mark the active loan as returned before deleting"
+                                    : isAdmin && !tool.isOwnTool
+                                      ? "Remove listing (Admin)"
+                                      : "Delete listing"
+                                }
+                                onClick={() =>
+                                  setDeletingTool({
+                                    _id: tool._id,
+                                    name: tool.name,
+                                    isAdminAction: Boolean(isAdmin && !tool.isOwnTool),
+                                    isLoaned: tool.status === "loaned",
+                                    okMessage: `Removed "${tool.name}".`,
+                                  })
+                                }
+                                className="rounded-xl border border-[var(--ll-border)] p-2 text-[var(--ll-ink-muted)] transition hover:border-[var(--ll-crimson)]/40 hover:bg-[var(--ll-crimson-soft)] hover:text-[var(--ll-crimson)] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-[var(--ll-border)] disabled:hover:bg-transparent disabled:hover:text-[var(--ll-ink-muted)]"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -577,18 +646,25 @@ export function Dashboard() {
                           </button>
                           <button
                             type="button"
-                            disabled={busyId === tool._id}
-                            onClick={() => {
-                              if (!window.confirm(`Delete "${tool.name}"?`)) return;
-                              void runAction(
-                                tool._id,
-                                async () => {
-                                  await removeTool({ toolId: tool._id });
-                                },
-                                `Deleted "${tool.name}".`
-                              );
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ll-border)] px-3 py-2 text-xs font-medium text-[var(--ll-crimson)] hover:bg-[var(--ll-crimson-soft)]"
+                            disabled={
+                              busyId === tool._id ||
+                              (tool.status === "loaned" && !isAdmin)
+                            }
+                            title={
+                              tool.status === "loaned" && !isAdmin
+                                ? "Mark the active loan as returned before deleting"
+                                : "Delete listing"
+                            }
+                            onClick={() =>
+                              setDeletingTool({
+                                _id: tool._id,
+                                name: tool.name,
+                                isAdminAction: false,
+                                isLoaned: tool.status === "loaned",
+                                okMessage: `Deleted "${tool.name}".`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ll-border)] px-3 py-2 text-xs font-medium text-[var(--ll-crimson)] hover:bg-[var(--ll-crimson-soft)] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                             Delete
@@ -1006,6 +1082,24 @@ export function Dashboard() {
             await requestLoan({ toolId: borrowingTool._id, ...values });
             notify("ok", `Borrow request sent for "${borrowingTool.name}".`);
             setTab("requests");
+          }}
+        />
+      )}
+
+      {deletingTool && (
+        <ConfirmDeleteModal
+          toolName={deletingTool.name}
+          isAdminAction={deletingTool.isAdminAction}
+          isLoaned={deletingTool.isLoaned}
+          onClose={() => setDeletingTool(null)}
+          onConfirm={async () => {
+            await runAction(
+              deletingTool._id,
+              async () => {
+                await removeTool({ toolId: deletingTool._id });
+              },
+              deletingTool.okMessage
+            );
           }}
         />
       )}

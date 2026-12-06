@@ -1,4 +1,5 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import { mutation, query } from "./_generated/server";
 import { categoryValidator, conditionValidator } from "./schema";
 import { requireUser } from "./lib/auth";
@@ -6,6 +7,7 @@ import {
   canDeleteTool,
   canEditTool,
   cleanText,
+  loanTransitionKey,
   MAX_TOOL_DESC_LEN,
   MAX_TOOL_NAME_LEN,
 } from "./lib/domain";
@@ -268,6 +270,27 @@ export const remove = mutation({
         status: "declined",
         decidedAt: now,
         updatedAt: now,
+      });
+
+      const idempotencyKey = loanTransitionKey(req._id, "declined", now);
+      await ctx.db.insert("automationEvents", {
+        idempotencyKey,
+        loanId: req._id,
+        eventType: "request_declined",
+        direction: "outbound",
+        status: "queued",
+        channel: "n8n_webhook",
+        summary: "Auto-decline notification queued (listing removed)",
+        workflowName: "01-loan-request-notification",
+        attempt: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await ctx.scheduler.runAfter(0, internal.webhooks.dispatchLoanNotification, {
+        loanId: req._id,
+        eventType: "request_declined",
+        idempotencyKey,
       });
     }
 

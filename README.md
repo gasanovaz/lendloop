@@ -1,8 +1,11 @@
 # LendLoop
 
+[![CI](https://github.com/gasanovaz/lendloop/actions/workflows/ci.yml/badge.svg)](https://github.com/gasanovaz/lendloop/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-1E4D3B.svg)](LICENSE)
+
 > **Borrow what you need. Lend what you don't.**
 
-**Live Demo:** https://lendloop-three-delta.vercel.app · **Source:** https://github.com/gasanovaz/lendloop
+**Live Demo:** https://lendloop-three-delta.vercel.app · **Source:** https://github.com/gasanovaz/lendloop · **Security Policy:** [SECURITY.md](SECURITY.md)
 
 A security-minded neighborhood tool-lending board built with **Next.js 15 (App Router)**, **React 19**, **TypeScript**, **Clerk (Core 3 / v7)**, **Convex Cloud**, and **n8n** workflow automation (verified live on **n8n Cloud v3.4.4** and ready for **self-hosted Docker**).
 
@@ -36,8 +39,8 @@ A security-minded neighborhood tool-lending board built with **Next.js 15 (App R
 
 - **Data-minimized public page (`/`):** Unauthenticated visitors see a read-only grid of currently available tools exposing **strictly `name` and `category`** (zero owner IDs, names, emails, descriptions, or loan history leave the server), paired with a Clerk-wired `"Sign in to lend or borrow"` CTA.
 - **Full authenticated workspace:**
-  - **All tools:** Browse every active tool with availability status (`Available` / `On loan`), category filter pills, lender `Trusted Lender` badge, condition label, and short description.
-  - **My listings:** Create, edit, and delete your own tools (with overlap protection preventing owners from deleting a tool while an approved loan is active).
+  - **All tools:** Browse every active tool with availability status (`Available` / `On loan`), category filter pills, instant keyword search (name, description, or neighbor), lender `Trusted Lender` badge, condition label, and short description.
+  - **My listings:** Create, edit, and delete your own tools via an accessible confirmation modal (with both UI disabled state and server-enforced overlap protection preventing owners from deleting a tool while an approved loan is active; removing a tool with pending requests auto-declines them and notifies borrowers via `n8n`).
   - **My requests:** Request tools for validated inclusive date ranges (`YYYY-MM-DD`, capped at 30 days, server-checked against overlapping approved loans and self-borrowing), cancel pending requests, and track statuses.
   - **Incoming requests:** Approve, decline, and mark loans as returned with atomic state transitions.
   - **Admin console:** Strictly server-enforced `admin` tab to view all neighborhood loans, remove any listing, mark/revoke **`Trusted Lender`** badges, and inspect the recent `n8n` automation audit log.
@@ -94,7 +97,7 @@ Every query and mutation resolves the caller strictly from Clerk's verified JWT 
 | Toggle `Trusted Lender` badge | No | **403** | **403** | **Yes** | `users.setTrustedLender` |
 | View full automation audit log | No | **403** | **403** | **Yes** | `automations.listRecentForAdmin` |
 
-Admin bootstrap is **fail-closed**: if `LENDLOOP_ADMIN_EMAILS` is empty, no account is automatically granted `admin`.
+Admin bootstrap is **fail-closed**: if `LENDLOOP_ADMIN_EMAILS` is empty, no account is automatically granted `admin`, and any identity with `emailVerified === false` is rejected from automatic `admin` elevation.
 
 ---
 
@@ -108,7 +111,7 @@ Admin bootstrap is **fail-closed**: if `LENDLOOP_ADMIN_EMAILS` is empty, no acco
    - Constant-time comparison (`timingSafeEqualHex` in Web Crypto / `crypto.timingSafeEqual` in n8n).
    - Replay window: `±300s` (`X-LendLoop-Timestamp`). Requests outside the window return `401`.
    - Fail-closed: missing or `< 16`-char secrets return `503` instead of accepting unsigned traffic.
-3. **Idempotent write-backs:** Every event carries an `X-Idempotency-Key` (`loan:${loanId}:${status}:${updatedAt}` for transitions; `overdue:${loanId}:${YYYY-MM-DD}` for daily reminders; `error:${execId}:${node}` for workflow errors). Convex checks `automationEvents.by_idempotency_key` inside an atomic mutation: already-`sent` keys return `{ duplicate: true }` without creating duplicate rows or double-incrementing `loan.reminderCount`, while previously `failed`/`queued` keys can safely upgrade to `sent` on retry.
+3. **Idempotent write-backs & monotonic delivery guard:** Every event carries an `X-Idempotency-Key` (`loan:${loanId}:${status}:${updatedAt}` for transitions; `overdue:${loanId}:${YYYY-MM-DD}` for daily reminders; `error:${execId}:${node}` for workflow errors). Convex checks `automationEvents.by_idempotency_key` inside an atomic mutation: already-`sent` keys return `{ duplicate: true }` without creating duplicate rows or double-incrementing `loan.reminderCount`, while previously `failed`/`queued` keys can safely upgrade to `sent` on retry. A monotonic status guard (`shouldUpdateAutomationStatus`) ensures a late/timed-out outbound HTTP response can never downgrade an already-confirmed `sent` write-back back to `failed`.
 4. **Minimal webhook payloads & PII-redacted logs:** Loan notifications include **only** the single recipient actually notified (`owner` on create/cancel; `borrower` on approve/decline/return). Mock logs and audit summaries redact email addresses (`n***@example.com`), and the error handler scrubs accidental `Bearer` or `sha256=` tokens before storing failure strings.
 5. **Input hygiene & security headers:** All strings strip control characters and enforce max lengths (`80` / `240` / `400`). Inbound HTTP actions cap payload size at `32 KiB`. Next.js sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and `Strict-Transport-Security`, with `poweredByHeader: false`.
 6. **Zero hardcoded secrets:** `.env` / `.env.local` are gitignored; exported n8n JSON files read strictly from **`$vars.*`** (n8n Cloud) with automatic fallback to **`$env.*`** (self-hosted Docker) and are verified automatically by `npm run verify:workflows`.
@@ -116,7 +119,14 @@ Admin bootstrap is **fail-closed**: if `LENDLOOP_ADMIN_EMAILS` is empty, no acco
    - `If` nodes use `typeVersion: 2.2` structured boolean operators (`conditions` + `combinator`).
    - `Webhook` `rawBody` extraction reads binary `filesystem-v2` buffers via `this.helpers.getBinaryDataBuffer(0, "data")` before falling back to base64 / string payloads.
    - Request pathname parsing uses a sandbox-safe regular expression (`/^https?:\/\/[^/]+(\/[^?#]*)/i`) instead of `new URL(...)`, which is unavailable in n8n Cloud v3 sandboxed Code nodes. This also seamlessly handles UUID webhook paths assigned on import (`POST /webhook/<uuid>`).
-   - Dual crypto helper prefers Node `crypto` (`createHmac` / `timingSafeEqual`) with a Web Crypto (`crypto.subtle`) + constant-time XOR fallback.
+- **Dual crypto helper** prefers Node `crypto` (`createHmac` / `timingSafeEqual`) with a Web Crypto (`crypto.subtle`) + constant-time XOR fallback.
+
+### Mapping to Regulated / Healthcare Contexts (HIPAA-Aligned)
+
+The same architectural controls translate directly to clinical, healthcare, or training applications handling PHI/PII (full matrix + `npm audit` notes in [SECURITY.md](SECURITY.md)):
+- **Minimum Necessary:** strict server-side projection on public queries and single-recipient webhook payloads.
+- **Verified Least-Privilege Access:** JWT-derived caller identity, fail-closed `admin` bootstrap rejecting unverified emails, and server-enforced RBAC preventing IDOR.
+- **Tamper-Evident, PII-Redacted Auditability:** masked email hints (`m***@example.com`), zero raw emails in Admin tables, token scrubbing in Workflow `03`, and directional HMAC keys for independent rotation.
 
 ---
 
@@ -149,7 +159,7 @@ Admin bootstrap is **fail-closed**: if `LENDLOOP_ADMIN_EMAILS` is empty, no acco
 
 ## Local Setup
 
-- **Clerk Core 3 note:** Uses `@clerk/nextjs` v7 (`^7.12.2`), matching current Clerk instances and integrating cleanly with `convex` `1.51.x` (`ConvexProviderWithClerk`).
+- **Clerk Core 3 note:** Uses `@clerk/nextjs` v7 (`^7.12.2`), matching current Clerk instances and integrating cleanly with `convex` (`ConvexProviderWithClerk`).
 
 ### Prerequisites
 - **Node.js** `>= 20.18` (tested on Node 24)
@@ -272,6 +282,7 @@ CONVEX_N8N_SHARED_SECRET="<hex>" node scripts/simulate-signed-webhook.mjs overdu
 
 ```text
 lendloop/
+├── .github/workflows/ci.yml # Automated CI (typecheck, 15 unit tests, workflows, lint, build)
 ├── convex/
 │   ├── _generated/          # Committed Convex types (regenerated by `npx convex dev`)
 │   ├── lib/
@@ -296,12 +307,14 @@ lendloop/
 │   └── verify-workflows.mjs
 ├── src/
 │   ├── app/                 # Next.js App Router pages, layout, global theme, Clerk routes
-│   ├── components/          # PublicCatalog, Dashboard, Modals, AutomationTimeline, SetupPreview
+│   ├── components/          # PublicCatalog, Dashboard, Modals, ConfirmDeleteModal, AutomationTimeline
 │   ├── lib/                 # Display maps, env guards, formatting helpers
 │   └── middleware.ts        # Clerk route protection with graceful unconfigured fallback
 ├── tests/
 │   └── security-and-domain.test.ts
-├── docker-compose.yml       # Pinned self-hosted n8n with healthcheck & localhost bind
+├── docker-compose.yml       # Hardened self-hosted n8n (127.0.0.1 bind, no-new-privileges, healthcheck)
 ├── .env.example             # Complete environment template (zero real secrets)
+├── LICENSE                  # MIT license
+├── SECURITY.md              # Defense-in-depth & healthcare/HIPAA control matrix + audit notes
 └── README.md
 ```

@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import type { UserRole } from "./domain";
+import { resolveBootstrapRole, type UserRole } from "./domain";
 
 type DbCtx = QueryCtx | MutationCtx;
 
@@ -78,15 +78,18 @@ export async function requireAdmin(ctx: DbCtx): Promise<Doc<"users">> {
 /**
  * Resolves the initial role for a freshly provisioned user from Clerk claims or
  * the server-side `LENDLOOP_ADMIN_EMAILS` allowlist (fail-closed -> `user`).
+ * Rejects automatic admin bootstrap when `emailVerified === false`.
  */
-export function resolveProvisionedRole(email: string, claimRole?: unknown): UserRole {
+export function resolveProvisionedRole(
+  email: string,
+  claimRole?: unknown,
+  emailVerified?: boolean
+): UserRole {
   const allowlist = parseAdminEmailAllowlist(process.env.LENDLOOP_ADMIN_EMAILS);
-  if (email && allowlist.has(email.toLowerCase())) {
-    return "admin";
-  }
-  // Only accept Clerk JWT claim if explicitly configured in the Clerk "convex" template
-  if (claimRole === "admin") {
-    return "admin";
-  }
-  return "user";
+  return resolveBootstrapRole({
+    email,
+    emailVerified,
+    allowlist,
+    claimRole,
+  });
 }

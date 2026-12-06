@@ -11,6 +11,7 @@ import {
   isLoanOverdue,
   overdueReminderKey,
   redactEmailForLog,
+  shouldUpdateAutomationStatus,
   todayIsoUtc,
 } from "./lib/domain";
 
@@ -72,6 +73,12 @@ export const recordOutboundAttempt = internalMutation({
     const now = Date.now();
     if (!existing) return;
 
+    // Monotonic guard: if n8n's signed inbound write-back already settled this event
+    // as `sent`, never downgrade or clobber it with a late HTTP response / timeout.
+    if (!shouldUpdateAutomationStatus(existing.status, args.status)) {
+      return;
+    }
+
     await ctx.db.patch(existing._id, {
       status: args.status,
       attempt: args.attempt,
@@ -79,7 +86,7 @@ export const recordOutboundAttempt = internalMutation({
       errorMessage: args.errorMessage
         ? cleanText(args.errorMessage, 300)
         : undefined,
-      executionId: args.executionId,
+      executionId: args.executionId ?? existing.executionId,
       updatedAt: now,
     });
   },

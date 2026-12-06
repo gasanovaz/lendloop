@@ -173,3 +173,44 @@ export function redactEmailForLog(email: string): string {
   if (!local || !domain) return "redacted";
   return `${local.slice(0, 1)}***@${domain}`;
 }
+
+export type AutomationDeliveryStatus = "queued" | "sent" | "failed" | "skipped";
+
+/**
+ * Monotonic delivery status guard: once an event reaches `sent` (for example via
+ * an inbound n8n write-back), a late or timed-out outbound callback must never
+ * overwrite or downgrade it back to `failed` / `queued` / stale summary.
+ */
+export function shouldUpdateAutomationStatus(
+  current: AutomationDeliveryStatus,
+  next: AutomationDeliveryStatus
+): boolean {
+  if (current === "sent") {
+    return false;
+  }
+  return current !== next || next === "failed" || next === "skipped";
+}
+
+/**
+ * Fail-closed role bootstrap predicate shared by Convex provisioning and unit tests.
+ * Explicitly rejects automatic `admin` elevation when `emailVerified === false`.
+ */
+export function resolveBootstrapRole(params: {
+  email: string;
+  emailVerified?: boolean;
+  allowlist: ReadonlySet<string>;
+  claimRole?: unknown;
+}): UserRole {
+  const normalized = params.email.trim().toLowerCase();
+  if (
+    normalized &&
+    params.emailVerified !== false &&
+    params.allowlist.has(normalized)
+  ) {
+    return "admin";
+  }
+  if (params.claimRole === "admin" && params.emailVerified !== false) {
+    return "admin";
+  }
+  return "user";
+}

@@ -30,6 +30,10 @@ export const syncCurrentUser = mutation({
       60
     ) || "Neighbor";
     const claimRole = (identity as Record<string, unknown>).role;
+    const emailVerified =
+      typeof identity.emailVerified === "boolean"
+        ? identity.emailVerified
+        : undefined;
     const now = Date.now();
 
     const existing = await ctx.db
@@ -41,7 +45,7 @@ export const syncCurrentUser = mutation({
       const resolvedRole =
         existing.role === "admin"
           ? "admin"
-          : resolveProvisionedRole(email || existing.email, claimRole);
+          : resolveProvisionedRole(email || existing.email, claimRole, emailVerified);
 
       if (
         existing.displayName !== displayName ||
@@ -63,7 +67,7 @@ export const syncCurrentUser = mutation({
       };
     }
 
-    const role = resolveProvisionedRole(email, claimRole);
+    const role = resolveProvisionedRole(email, claimRole, emailVerified);
     const id = await ctx.db.insert("users", {
       clerkId: identity.subject,
       displayName,
