@@ -22,7 +22,11 @@ A security-minded neighborhood tool-lending board built with **Next.js 15 (App R
 
 ![My Requests with live n8n AutomationTimeline](docs/screenshots/my-requests-timeline.png)
 
-### 4. Server-Enforced Admin Console (Neighbors / `Trusted Lender`, All Loans, Live `n8n` Audit Log incl. Error Handler `03`)
+### 4. Incoming Requests Lifecycle (`Decline`, `Approve → On loan`, `Mark returned → Available` + Live `n8n` Write-Backs)
+
+![Incoming requests Declined and Approved/Returned with live n8n timelines](docs/screenshots/incoming-lifecycle.png)
+
+### 5. Server-Enforced Admin Console (Neighbors / `Trusted Lender`, All Loans, Live `n8n` Audit Log incl. Error Handler `03`)
 
 ![Admin Console with live n8n audit log](docs/screenshots/admin-console.png)
 
@@ -126,6 +130,7 @@ Admin bootstrap is **fail-closed**: if `LENDLOOP_ADMIN_EMAILS` is empty, no acco
 | Unsigned `GET /api/n8n/overdue-loans` | `401` | `401` rejected |
 | Unsigned / tampered / replayed (`-400s`) `POST` to Workflow `01` | `401` | `401` rejected |
 | Live UI borrow request (`DeWalt 20V Cordless Hammer Drill`) | `queued` → `sent` live without reload | Verified on `https://lendloop-three-delta.vercel.app` (`0` console errors) |
+| Live UI `Incoming` lifecycle (`Decline`, `Approve`, `Mark returned`) | Atomic tool status (`Available → On loan → Available`) + 3 signed `n8n` webhooks | Verified (`request_declined`, `request_approved`, `loan_returned` all `sent`, `0` errors) |
 | Workflow `01` (`Loan Request Notification`) live run | `200` + signed write-back | `200 {"ok":true,"executionId":"21"}` (`2.074s`) |
 | Repeat write-back (`POST /api/n8n/reminder-status`, same `idempotencyKey`) | `duplicate: true` | `200 {"ok":true,"duplicate":true,"status":"sent"}` |
 | Workflow `02` (`Overdue Loan Reminders`) live run | Fetch overdue → notify → write back | Green in `2.76s`; subsequent `overdue-loans` count drops `1 → 0` |
