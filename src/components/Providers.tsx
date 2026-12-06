@@ -29,7 +29,7 @@ export function Providers({ children }: { children: ReactNode }) {
         variables: {
           colorPrimary: "#1E4D3B",
           colorBackground: "#FFFFFF",
-          colorText: "#181A18",
+          colorForeground: "#181A18",
           borderRadius: "0.625rem",
         },
       }}
