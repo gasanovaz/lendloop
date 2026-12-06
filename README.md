@@ -141,6 +141,9 @@ The same architectural controls translate directly to clinical, healthcare, or t
 | Unsigned / tampered / replayed (`-400s`) `POST` to Workflow `01` | `401` | `401` rejected |
 | Live UI borrow request (`DeWalt 20V Cordless Hammer Drill`) | `queued` → `sent` live without reload | Verified on `https://lendloop-three-delta.vercel.app` (`0` console errors) |
 | Live UI `Incoming` lifecycle (`Decline`, `Approve`, `Mark returned`) | Atomic tool status (`Available → On loan → Available`) + 3 signed `n8n` webhooks | Verified (`request_declined`, `request_approved`, `loan_returned` all `sent`, `0` errors) |
+| Live UI `Cancel request` + monotonic guard | `request_created` & `request_cancelled` keep `n8n` write-back summary | Verified (`Fiskars` cancelled; `delivered` summaries preserved without overwrite) |
+| Search bar, accessible `ConfirmDeleteModal` & Mobile (`390×844`) | Instant search + empty reset + `Cancel`/`Escape` modal + `0` horizontal overflow | Verified across all 5 tabs (`390/390px`, `0` console & HTTP `>= 400` errors) |
+| Automated unit tests & GitHub Actions CI | All 5 checks green on push to `main` | **`15/15 PASS`** (`75.3ms`) · CI green (`47s`) · Vercel Ready (`41s`) |
 | Workflow `01` (`Loan Request Notification`) live run | `200` + signed write-back | `200 {"ok":true,"executionId":"21"}` (`2.074s`) |
 | Repeat write-back (`POST /api/n8n/reminder-status`, same `idempotencyKey`) | `duplicate: true` | `200 {"ok":true,"duplicate":true,"status":"sent"}` |
 | Workflow `02` (`Overdue Loan Reminders`) live run | Fetch overdue → notify → write back | Green in `2.76s`; subsequent `overdue-loans` count drops `1 → 0` |
