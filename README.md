@@ -2,7 +2,29 @@
 
 > **Borrow what you need. Lend what you don't.**
 
-A security-minded neighborhood tool-lending board built with **Next.js 15 (App Router)**, **React 19**, **TypeScript**, **Clerk**, **Convex Cloud**, and **n8n** workflow automation (verified live on **n8n Cloud v3.4.4** and ready for **self-hosted Docker**).
+**Live Demo:** https://lendloop-three-delta.vercel.app · **Source:** https://github.com/gasanovaz/lendloop
+
+A security-minded neighborhood tool-lending board built with **Next.js 15 (App Router)**, **React 19**, **TypeScript**, **Clerk (Core 3 / v7)**, **Convex Cloud**, and **n8n** workflow automation (verified live on **n8n Cloud v3.4.4** and ready for **self-hosted Docker**).
+
+---
+
+## Live Screenshots (`https://lendloop-three-delta.vercel.app`)
+
+### 1. Data-Minimized Public Catalog (Unauthenticated — strictly `name` & `category`)
+
+![Unauthenticated Public Catalog](docs/screenshots/public-catalog.png)
+
+### 2. Authenticated Workspace (`All tools` + `Trusted Lender` badges + category filters)
+
+![Authenticated Dashboard](docs/screenshots/dashboard-browse.png)
+
+### 3. Real-Time Loan Card & Reactive `n8n` Automation Timeline (`queued` → `sent` without reload)
+
+![My Requests with live n8n AutomationTimeline](docs/screenshots/my-requests-timeline.png)
+
+### 4. Server-Enforced Admin Console (Neighbors / `Trusted Lender`, All Loans, Live `n8n` Audit Log incl. Error Handler `03`)
+
+![Admin Console with live n8n audit log](docs/screenshots/admin-console.png)
 
 ---
 
@@ -103,9 +125,12 @@ Admin bootstrap is **fail-closed**: if `LENDLOOP_ADMIN_EMAILS` is empty, no acco
 | Unauthenticated `loans:listAllForAdmin` | Reject | `UNAUTHENTICATED` error |
 | Unsigned `GET /api/n8n/overdue-loans` | `401` | `401` rejected |
 | Unsigned / tampered / replayed (`-400s`) `POST` to Workflow `01` | `401` | `401` rejected |
-| Signed `POST` to Workflow `01` (`request_created`) | `200` + write-back | `200 {"ok":true,"executionId":"21"}` (`2.074s`) |
+| Live UI borrow request (`DeWalt 20V Cordless Hammer Drill`) | `queued` → `sent` live without reload | Verified on `https://lendloop-three-delta.vercel.app` (`0` console errors) |
+| Workflow `01` (`Loan Request Notification`) live run | `200` + signed write-back | `200 {"ok":true,"executionId":"21"}` (`2.074s`) |
 | Repeat write-back (`POST /api/n8n/reminder-status`, same `idempotencyKey`) | `duplicate: true` | `200 {"ok":true,"duplicate":true,"status":"sent"}` |
 | Workflow `02` (`Overdue Loan Reminders`) live run | Fetch overdue → notify → write back | Green in `2.76s`; subsequent `overdue-loans` count drops `1 → 0` |
+| Workflow `03` (`Automation Error Handler`) live capture | Scrub, sign & record failures in Convex | Verified (`error:19:Write Status Back to Convex` surfaced in Admin audit log) |
+| Live Admin console (`Trusted Lender` toggle + PII check) | Toggle persists; zero raw user emails | Verified (`Omar K.` toggled on/off; `0` plain-text emails rendered) |
 
 ### Workflow `01` — Real-Time Loan Request Notification (Live Execution `ID#21`)
 
@@ -118,6 +143,8 @@ Admin bootstrap is **fail-closed**: if `LENDLOOP_ADMIN_EMAILS` is empty, no acco
 ---
 
 ## Local Setup
+
+- **Clerk Core 3 note:** Uses `@clerk/nextjs` v7 (`^7.12.2`), matching current Clerk instances and integrating cleanly with `convex` `1.51.x` (`ConvexProviderWithClerk`).
 
 ### Prerequisites
 - **Node.js** `>= 20.18` (tested on Node 24)
